@@ -1,10 +1,13 @@
 package com.vaadin.plugin;
 
+import java.io.IOException;
+import java.io.Reader;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Properties;
+import java.util.stream.Stream;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -31,6 +34,12 @@ public class CopilotDotfileManager implements IResourceChangeListener {
     private static final String DOTFILE_NAME = ".copilot-plugin";
     private static final String ECLIPSE_FOLDER = ".eclipse";
     private static final String PLUGIN_VERSION = "1.0.0"; // TODO: Get from bundle version
+    private static final String LEGACY_VAADIN_FOLDER = ".vaadin";
+    private static final String LEGACY_COPILOT_FOLDER = "copilot";
+    private static final String LEGACY_DOTFILE_NAME = "vaadin-copilot.properties";
+    private static final String VAADIN_SERVICE_CLASS = "com.vaadin.flow.server.VaadinService";
+    private static final String VAADIN_GROUP_ID = "com.vaadin";
+    private static final String[] BUILD_FILES = { "pom.xml", "build.gradle", "build.gradle.kts" };
 
     private static CopilotDotfileManager instance;
 
@@ -48,15 +57,65 @@ public class CopilotDotfileManager implements IResourceChangeListener {
     }
 
     /**
-     * Initialize dotfiles for all open Vaadin projects
+     * Initialize dotfiles for all open Vaadin projects and remove {@code .vaadin/copilot/vaadin-copilot.properties}
+     * files written by this plugin.
      */
     public void initialize() {
         IWorkspace workspace = ResourcesPlugin.getWorkspace();
         IProject[] projects = workspace.getRoot().getProjects();
 
         for (IProject project : projects) {
-            if (project.isOpen() && isVaadinProject(project)) {
+            projectOpened(project);
+        }
+    }
+
+    private void projectOpened(IProject project) {
+        if (project.isOpen()) {
+            removeLegacyDotfile(project);
+            if (isVaadinProject(project)) {
                 createDotfile(project);
+            }
+        }
+    }
+
+    /**
+     * Remove {@code .vaadin/copilot/vaadin-copilot.properties} if this plugin wrote it, together with its folders if
+     * they are empty afterwards.
+     */
+    private void removeLegacyDotfile(IProject project) {
+        IPath projectLocation = project.getLocation();
+        if (projectLocation == null) {
+            return;
+        }
+        Path vaadinFolder = Paths.get(projectLocation.toString(), LEGACY_VAADIN_FOLDER);
+        Path copilotFolder = vaadinFolder.resolve(LEGACY_COPILOT_FOLDER);
+        Path legacyDotfile = copilotFolder.resolve(LEGACY_DOTFILE_NAME);
+        if (!Files.isRegularFile(legacyDotfile)) {
+            return;
+        }
+        try {
+            Properties props = new Properties();
+            try (Reader reader = Files.newBufferedReader(legacyDotfile)) {
+                props.load(reader);
+            }
+            if (!"eclipse".equals(props.getProperty("ide"))) {
+                return;
+            }
+            Files.delete(legacyDotfile);
+            deleteIfEmpty(copilotFolder);
+            deleteIfEmpty(vaadinFolder);
+            VaadinPluginLog.info("Removed legacy Copilot dotfile for project: " + project.getName());
+            scheduleRefresh(project);
+        } catch (IOException e) {
+            VaadinPluginLog
+                    .debug("Could not remove legacy dotfile of project " + project.getName() + ": " + e.getMessage());
+        }
+    }
+
+    private static void deleteIfEmpty(Path folder) throws IOException {
+        try (Stream<Path> children = Files.list(folder)) {
+            if (children.findAny().isEmpty()) {
+                Files.delete(folder);
             }
         }
     }
@@ -91,16 +150,14 @@ public class CopilotDotfileManager implements IResourceChangeListener {
 
                             // Handle newly added projects (imported or created)
                             if (delta.getKind() == IResourceDelta.ADDED) {
-                                if (project.isOpen() && isVaadinProject(project)) {
-                                    createDotfile(project);
-                                }
+                                projectOpened(project);
                             }
                             // Handle project open/close state changes
                             else if (delta.getKind() == IResourceDelta.CHANGED
                                     && (delta.getFlags() & IResourceDelta.OPEN) != 0) {
-                                if (project.isOpen() && isVaadinProject(project)) {
-                                    createDotfile(project);
-                                } else if (!project.isOpen()) {
+                                if (project.isOpen()) {
+                                    projectOpened(project);
+                                } else {
                                     removeDotfile(project);
                                 }
                             }
@@ -120,60 +177,44 @@ public class CopilotDotfileManager implements IResourceChangeListener {
     }
 
     /**
-     * Check if a project is a Vaadin project
+     * Check if a project is a Vaadin project, i.e. it declares a com.vaadin dependency in its build file, has
+     * flow-server on its classpath or contains Vaadin routes. The build file is checked first because the classpath of
+     * a project might not be resolved yet, e.g. during workbench startup or right after import.
      */
     private boolean isVaadinProject(IProject project) {
         if (!project.isOpen()) {
             return false;
         }
 
-        try {
-            // Check for pom.xml with Vaadin dependency
-            IResource pomFile = project.findMember("pom.xml");
-            if (pomFile != null && pomFile.exists()) {
-                Path pomPath = Paths.get(pomFile.getLocationURI());
-                String content = Files.readString(pomPath);
-                if (content.contains("com.vaadin") || content.contains("vaadin-")) {
-                    return true;
-                }
-            }
-
-            // Check for build.gradle with Vaadin dependency
-            IResource gradleFile = project.findMember("build.gradle");
-            if (gradleFile != null && gradleFile.exists()) {
-                Path gradlePath = Paths.get(gradleFile.getLocationURI());
-                String content = Files.readString(gradlePath);
-                if (content.contains("com.vaadin") || content.contains("vaadin-")) {
-                    return true;
-                }
-            }
-
-            // Check for build.gradle.kts with Vaadin dependency
-            IResource gradleKtsFile = project.findMember("build.gradle.kts");
-            if (gradleKtsFile != null && gradleKtsFile.exists()) {
-                Path gradleKtsPath = Paths.get(gradleKtsFile.getLocationURI());
-                String content = Files.readString(gradleKtsPath);
-                if (content.contains("com.vaadin") || content.contains("vaadin-")) {
-                    return true;
-                }
-            }
-
-            // Check if it's a Java project with Vaadin classes
-            if (project.hasNature(JavaCore.NATURE_ID)) {
-                IJavaProject javaProject = JavaCore.create(project);
-                VaadinProjectAnalyzer analyzer = new VaadinProjectAnalyzer(javaProject);
-                // Check if there are any Vaadin routes (indicates a Vaadin project)
+        for (String buildFileName : BUILD_FILES) {
+            IResource buildFile = project.findMember(buildFileName);
+            if (buildFile != null && buildFile.exists()) {
                 try {
-                    return !analyzer.findVaadinRoutes().isEmpty();
-                } catch (CoreException e) {
-                    // Ignore and continue checking
+                    String content = Files.readString(Paths.get(buildFile.getLocationURI()));
+                    if (content.contains(VAADIN_GROUP_ID)) {
+                        return true;
+                    }
+                } catch (Exception e) {
+                    VaadinPluginLog.debug("Could not read " + buildFileName + " of project " + project.getName() + ": "
+                            + e.getMessage());
                 }
             }
-        } catch (Exception e) {
-            // Ignore errors and assume not a Vaadin project
         }
 
-        return false;
+        try {
+            if (!project.hasNature(JavaCore.NATURE_ID)) {
+                return false;
+            }
+            IJavaProject javaProject = JavaCore.create(project);
+            if (javaProject.findType(VAADIN_SERVICE_CLASS) != null) {
+                return true;
+            }
+            return !new VaadinProjectAnalyzer(javaProject).findVaadinRoutes().isEmpty();
+        } catch (Exception e) {
+            VaadinPluginLog
+                    .debug("Could not check the classpath of project " + project.getName() + ": " + e.getMessage());
+            return false;
+        }
     }
 
     /**
@@ -194,7 +235,7 @@ public class CopilotDotfileManager implements IResourceChangeListener {
             Path dotfilePath = eclipseFolder.resolve(DOTFILE_NAME);
 
             // Get the REST service endpoint
-            String endpoint = System.getProperty("vaadin.copilot.endpoint", "http://localhost:0/copilot");
+            String endpoint = getEndpoint();
 
             // Get supported actions from CopilotRestService
             String[] supportedActions = { "write", "writeBase64", "delete", "refresh", "showInIde", "undo", "redo",
@@ -216,20 +257,7 @@ public class CopilotDotfileManager implements IResourceChangeListener {
             // Write to file
             Files.writeString(dotfilePath, stringWriter.toString());
 
-            // Refresh the project to show the new file
-            // Schedule refresh as a workspace job to avoid resource tree lock issues
-            Job refreshJob = Job.create("Refresh project " + project.getName(), monitor -> {
-                try {
-                    if (project.exists() && project.isOpen()) {
-                        project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
-                    }
-                } catch (CoreException e) {
-                    // Log but don't fail - refresh is not critical
-                    VaadinPluginLog.error("Failed to refresh project " + project.getName() + ": " + e.getMessage());
-                }
-            });
-            refreshJob.setRule(project);
-            refreshJob.schedule(100); // Small delay to ensure resource tree is unlocked
+            scheduleRefresh(project);
 
             VaadinPluginLog.info("Created .copilot-plugin dotfile for project: " + project.getName());
 
@@ -237,6 +265,26 @@ public class CopilotDotfileManager implements IResourceChangeListener {
             VaadinPluginLog.error("Failed to create dotfile for project " + project.getName() + ": " + e.getMessage(),
                     e);
         }
+    }
+
+    private static void scheduleRefresh(IProject project) {
+        // Schedule refresh as a workspace job to avoid resource tree lock issues
+        Job refreshJob = Job.create("Refresh project " + project.getName(), monitor -> {
+            try {
+                if (project.exists() && project.isOpen()) {
+                    project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+                }
+            } catch (CoreException e) {
+                // Log but don't fail - refresh is not critical
+                VaadinPluginLog.error("Failed to refresh project " + project.getName() + ": " + e.getMessage());
+            }
+        });
+        refreshJob.setRule(project);
+        refreshJob.schedule(100); // Small delay to ensure resource tree is unlocked
+    }
+
+    private static String getEndpoint() {
+        return System.getProperty("vaadin.copilot.endpoint", "http://localhost:0/copilot");
     }
 
     /**
@@ -270,14 +318,26 @@ public class CopilotDotfileManager implements IResourceChangeListener {
     }
 
     /**
-     * Update all dotfiles (e.g., when endpoint changes)
+     * Create the dotfile for a project that is known to use Vaadin, e.g. because its resolved classpath contains
+     * Vaadin, unless an up-to-date dotfile already exists.
      */
-    public void updateAllDotfiles() {
-        IWorkspace workspace = ResourcesPlugin.getWorkspace();
-        IProject[] projects = workspace.getRoot().getProjects();
-
-        for (IProject project : projects) {
-            updateDotfile(project);
+    public void ensureDotfile(IProject project) {
+        IPath projectLocation = project.getLocation();
+        if (projectLocation == null) {
+            return;
         }
+        Path dotfilePath = Paths.get(projectLocation.toString(), ECLIPSE_FOLDER, DOTFILE_NAME);
+        if (Files.exists(dotfilePath)) {
+            Properties props = new Properties();
+            try (Reader reader = Files.newBufferedReader(dotfilePath)) {
+                props.load(reader);
+                if (getEndpoint().equals(props.getProperty("endpoint"))) {
+                    return;
+                }
+            } catch (IOException e) {
+                VaadinPluginLog.debug("Could not read dotfile of project " + project.getName() + ": " + e.getMessage());
+            }
+        }
+        createDotfile(project);
     }
 }

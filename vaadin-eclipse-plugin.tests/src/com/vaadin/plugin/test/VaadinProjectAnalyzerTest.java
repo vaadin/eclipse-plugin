@@ -72,6 +72,23 @@ public class VaadinProjectAnalyzerTest extends BaseIntegrationTest {
 	}
 
 	@Test
+	public void testFindVaadinRoutesOnlyMatchesVaadinRouteAnnotation() throws CoreException {
+		createJavaClass("src", "com.example", "WildcardView", "package com.example;\n"
+				+ "import com.vaadin.flow.router.*;\n" + "@Route(\"wildcard\")\n" + "public class WildcardView {}\n");
+		createJavaClass("src", "com.example", "QualifiedView", "package com.example;\n"
+				+ "@com.vaadin.flow.router.Route(\"qualified\")\n" + "public class QualifiedView {}\n");
+		createJavaClass("src", "com.example", "QuarkusResource",
+				"package com.example;\n" + "import io.quarkus.vertx.web.Route;\n" + "@Route(path = \"/hello\")\n"
+						+ "public class QuarkusResource {}\n");
+
+		testProject.refreshLocal(2, null);
+
+		List<String> classNames = analyzer.findVaadinRoutes().stream().map(route -> (String) route.get("classname"))
+				.sorted().toList();
+		assertEquals(List.of("com.example.QualifiedView", "com.example.WildcardView"), classNames);
+	}
+
+	@Test
 	public void testFindVaadinRoutesWithDefaultRoute() throws CoreException {
 		// Create a class with @Route without value (default route)
 		createJavaClass("src", "com.example", "HomeView", "package com.example;\n" + "\n"

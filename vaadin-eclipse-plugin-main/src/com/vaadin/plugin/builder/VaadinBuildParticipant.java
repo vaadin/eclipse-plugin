@@ -20,6 +20,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.vaadin.plugin.CopilotDotfileManager;
 import com.vaadin.plugin.util.VaadinPluginLog;
 
 /**
@@ -58,6 +59,8 @@ public class VaadinBuildParticipant extends IncrementalProjectBuilder {
             return null;
         }
 
+        CopilotDotfileManager.getInstance().ensureDotfile(project);
+
         // Update or create the flow-build-info.json file in the output folder
         updateFlowBuildInfo(project, monitor);
 
@@ -65,7 +68,8 @@ public class VaadinBuildParticipant extends IncrementalProjectBuilder {
     }
 
     /**
-     * Checks if the project has Vaadin dependencies by examining the resolved classpath.
+     * Checks if the project has Vaadin dependencies by examining the library entries of the resolved classpath. Project
+     * dependencies are ignored, so a workspace project named e.g. {@code vaadin-utils} doesn't count as Vaadin.
      */
     private boolean hasVaadinDependency(IProject project) {
         try {
@@ -74,6 +78,9 @@ public class VaadinBuildParticipant extends IncrementalProjectBuilder {
                 // Check the resolved classpath entries (includes Maven/Gradle dependencies)
                 IClasspathEntry[] classpath = javaProject.getResolvedClasspath(true);
                 for (IClasspathEntry entry : classpath) {
+                    if (entry.getEntryKind() != IClasspathEntry.CPE_LIBRARY) {
+                        continue;
+                    }
                     String fullPath = entry.getPath().toString();
                     // Extract just the filename from the path
                     String filename = fullPath.substring(fullPath.lastIndexOf('/') + 1).toLowerCase();
