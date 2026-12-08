@@ -270,7 +270,6 @@ public class VaadinProjectAnalyzer {
     /**
      * Check if a type has a specific annotation. An annotation written with its simple name only counts if the
      * compilation unit imports it, so that e.g. {@code io.quarkus.vertx.web.Route} isn't mistaken for a Vaadin route.
-     * This works without a resolved classpath.
      */
     private boolean hasAnnotation(IType type, String annotationName) throws JavaModelException {
         IAnnotation[] annotations = type.getAnnotations();

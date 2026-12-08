@@ -57,19 +57,23 @@ public class CopilotDotfileManager implements IResourceChangeListener {
     }
 
     /**
-     * Initialize dotfiles for all open Vaadin projects and remove the legacy dotfiles that earlier plugin versions
-     * wrote to every open project.
+     * Initialize dotfiles for all open Vaadin projects and remove {@code .vaadin/copilot/vaadin-copilot.properties}
+     * files written by this plugin.
      */
     public void initialize() {
         IWorkspace workspace = ResourcesPlugin.getWorkspace();
         IProject[] projects = workspace.getRoot().getProjects();
 
         for (IProject project : projects) {
-            if (project.isOpen()) {
-                removeLegacyDotfile(project);
-                if (isVaadinProject(project)) {
-                    createDotfile(project);
-                }
+            projectOpened(project);
+        }
+    }
+
+    private void projectOpened(IProject project) {
+        if (project.isOpen()) {
+            removeLegacyDotfile(project);
+            if (isVaadinProject(project)) {
+                createDotfile(project);
             }
         }
     }
@@ -146,16 +150,14 @@ public class CopilotDotfileManager implements IResourceChangeListener {
 
                             // Handle newly added projects (imported or created)
                             if (delta.getKind() == IResourceDelta.ADDED) {
-                                if (project.isOpen() && isVaadinProject(project)) {
-                                    createDotfile(project);
-                                }
+                                projectOpened(project);
                             }
                             // Handle project open/close state changes
                             else if (delta.getKind() == IResourceDelta.CHANGED
                                     && (delta.getFlags() & IResourceDelta.OPEN) != 0) {
-                                if (project.isOpen() && isVaadinProject(project)) {
-                                    createDotfile(project);
-                                } else if (!project.isOpen()) {
+                                if (project.isOpen()) {
+                                    projectOpened(project);
+                                } else {
                                     removeDotfile(project);
                                 }
                             }

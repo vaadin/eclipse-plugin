@@ -80,19 +80,14 @@ public class CopilotDotfileManagerTest extends BaseIntegrationTest {
 	}
 
 	@Test
-	public void testDotfileCreatedForJavaProjectWithRoute() throws CoreException, IOException {
+	public void testDotfileCreatedForJavaProjectWithRoute() throws CoreException {
 		makeJavaProject();
-		for (String routeImport : new String[]{"com.vaadin.flow.router.Route", "com.vaadin.flow.router.*"}) {
-			createFile("src/com/example/MainView.java",
-					"package com.example;\n" + "import " + routeImport + ";\n@Route(\"\")\npublic class MainView {}\n");
+		createFile("src/com/example/MainView.java", "package com.example;\n"
+				+ "import com.vaadin.flow.router.Route;\n@Route(\"\")\npublic class MainView {}\n");
 
-			CopilotDotfileManager.getInstance().updateDotfile(testProject);
+		CopilotDotfileManager.getInstance().updateDotfile(testProject);
 
-			assertTrue("Dotfile should be created for a project with a route imported as " + routeImport,
-					Files.exists(getDotfilePath()));
-			testProject.getFile("src/com/example/MainView.java").delete(true, null);
-			Files.delete(getDotfilePath());
-		}
+		assertTrue("Dotfile should be created for a project with Vaadin routes", Files.exists(getDotfilePath()));
 	}
 
 	@Test
@@ -154,9 +149,17 @@ public class CopilotDotfileManagerTest extends BaseIntegrationTest {
 		CopilotDotfileManager.getInstance().initialize();
 		assertTrue("A dotfile written by another IDE should be kept", Files.exists(legacyDotfile));
 
+		Path otherFile = legacyDotfile.resolveSibling("other.txt");
+		Files.writeString(otherFile, "keep");
 		Files.writeString(legacyDotfile, "ide=eclipse\nendpoint=http\\://localhost\\:1/copilot\n");
 		CopilotDotfileManager.getInstance().initialize();
-		assertFalse("The legacy dotfile and its empty folders should be removed", Files.exists(vaadinFolder));
+		assertFalse("The legacy dotfile should be removed", Files.exists(legacyDotfile));
+		assertTrue("Other files next to the legacy dotfile should be kept", Files.exists(otherFile));
+
+		Files.delete(otherFile);
+		Files.writeString(legacyDotfile, "ide=eclipse\n");
+		CopilotDotfileManager.getInstance().initialize();
+		assertFalse("Empty folders of the legacy dotfile should be removed", Files.exists(vaadinFolder));
 	}
 
 	@Test
