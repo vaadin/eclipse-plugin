@@ -39,8 +39,6 @@ public class Activator extends AbstractUIPlugin {
             // Initialize dotfile manager
             dotfileManager = CopilotDotfileManager.getInstance();
             dotfileManager.initialize();
-            // Update all dotfiles with the current endpoint
-            dotfileManager.updateAllDotfiles();
 
             // Initialize telemetry
             telemetryService = TelemetryService.getInstance();

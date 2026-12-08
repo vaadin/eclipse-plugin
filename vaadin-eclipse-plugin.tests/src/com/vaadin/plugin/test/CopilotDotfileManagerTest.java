@@ -18,6 +18,7 @@ import java.util.Properties;
 import org.eclipse.core.resources.ICommand;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.runtime.CoreException;
@@ -79,14 +80,30 @@ public class CopilotDotfileManagerTest extends BaseIntegrationTest {
 	}
 
 	@Test
-	public void testDotfileCreatedForJavaProjectWithRoute() throws CoreException {
+	public void testDotfileCreatedForJavaProjectWithRoute() throws CoreException, IOException {
 		makeJavaProject();
-		createFile("src/com/example/MainView.java", "package com.example;\n"
-				+ "import com.vaadin.flow.router.Route;\n@Route(\"\")\npublic class MainView {}\n");
+		for (String routeImport : new String[]{"com.vaadin.flow.router.Route", "com.vaadin.flow.router.*"}) {
+			createFile("src/com/example/MainView.java",
+					"package com.example;\n" + "import " + routeImport + ";\n@Route(\"\")\npublic class MainView {}\n");
+
+			CopilotDotfileManager.getInstance().updateDotfile(testProject);
+
+			assertTrue("Dotfile should be created for a project with a route imported as " + routeImport,
+					Files.exists(getDotfilePath()));
+			testProject.getFile("src/com/example/MainView.java").delete(true, null);
+			Files.delete(getDotfilePath());
+		}
+	}
+
+	@Test
+	public void testDotfileNotCreatedForRouteAnnotationOfOtherFramework() throws CoreException {
+		makeJavaProject();
+		createFile("src/com/example/Hello.java", "package com.example;\n"
+				+ "import io.quarkus.vertx.web.Route;\n@Route(path = \"/hello\")\npublic class Hello {}\n");
 
 		CopilotDotfileManager.getInstance().updateDotfile(testProject);
 
-		assertTrue("Dotfile should be created for a project with Vaadin routes", Files.exists(getDotfilePath()));
+		assertFalse("Dotfile should not be created for a non-Vaadin @Route annotation", Files.exists(getDotfilePath()));
 	}
 
 	@Test
@@ -108,6 +125,38 @@ public class CopilotDotfileManagerTest extends BaseIntegrationTest {
 		runVaadinBuilder();
 
 		assertFalse("Dotfile should not be created for a project without Vaadin", Files.exists(getDotfilePath()));
+	}
+
+	@Test
+	public void testBuilderIgnoresWorkspaceProjectDependencyNamedVaadin() throws CoreException {
+		IProject helpers = workspace.getRoot().getProject("vaadin-helpers");
+		try {
+			helpers.create(null);
+			helpers.open(null);
+			makeJavaProject(JavaCore.newProjectEntry(helpers.getFullPath()));
+
+			runVaadinBuilder();
+
+			assertFalse("A workspace project named vaadin-* should not make the project a Vaadin project",
+					Files.exists(getDotfilePath()));
+		} finally {
+			helpers.delete(true, true, null);
+		}
+	}
+
+	@Test
+	public void testInitializeRemovesLegacyDotfileWrittenByEclipse() throws CoreException, IOException {
+		Path vaadinFolder = Paths.get(testProject.getLocation().toString(), ".vaadin");
+		Path legacyDotfile = vaadinFolder.resolve("copilot").resolve("vaadin-copilot.properties");
+		Files.createDirectories(legacyDotfile.getParent());
+
+		Files.writeString(legacyDotfile, "ide=intellij\n");
+		CopilotDotfileManager.getInstance().initialize();
+		assertTrue("A dotfile written by another IDE should be kept", Files.exists(legacyDotfile));
+
+		Files.writeString(legacyDotfile, "ide=eclipse\nendpoint=http\\://localhost\\:1/copilot\n");
+		CopilotDotfileManager.getInstance().initialize();
+		assertFalse("The legacy dotfile and its empty folders should be removed", Files.exists(vaadinFolder));
 	}
 
 	@Test

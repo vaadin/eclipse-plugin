@@ -8,8 +8,10 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.jdt.core.Flags;
 import org.eclipse.jdt.core.IAnnotation;
 import org.eclipse.jdt.core.ICompilationUnit;
+import org.eclipse.jdt.core.IImportDeclaration;
 import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.IMethod;
@@ -266,7 +268,9 @@ public class VaadinProjectAnalyzer {
     }
 
     /**
-     * Check if a type has a specific annotation.
+     * Check if a type has a specific annotation. An annotation written with its simple name only counts if the
+     * compilation unit imports it, so that e.g. {@code io.quarkus.vertx.web.Route} isn't mistaken for a Vaadin route.
+     * This works without a resolved classpath.
      */
     private boolean hasAnnotation(IType type, String annotationName) throws JavaModelException {
         IAnnotation[] annotations = type.getAnnotations();
@@ -274,8 +278,23 @@ public class VaadinProjectAnalyzer {
 
         for (IAnnotation annotation : annotations) {
             String name = annotation.getElementName();
-            // Check both simple name and fully qualified name
-            if (name.equals(simpleName) || name.equals(annotationName)) {
+            if (name.equals(annotationName) || (name.equals(simpleName) && isImported(type, annotationName))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isImported(IType type, String qualifiedName) throws JavaModelException {
+        ICompilationUnit unit = type.getCompilationUnit();
+        if (unit == null) {
+            return false;
+        }
+        String packageImport = qualifiedName.substring(0, qualifiedName.lastIndexOf('.')) + ".*";
+        for (IImportDeclaration importDeclaration : unit.getImports()) {
+            String imported = importDeclaration.getElementName();
+            if (!Flags.isStatic(importDeclaration.getFlags())
+                    && (imported.equals(qualifiedName) || imported.equals(packageImport))) {
                 return true;
             }
         }
